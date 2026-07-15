@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
+from auth import AuthError, AuthRepository, send_otp_email
 from database import ChatRepository, ChatStorageError
 
 
@@ -126,41 +127,21 @@ def render_message(repository: ChatRepository, message: dict, username: str) -> 
 
 
 repository = ChatRepository()
+auth_repository = AuthRepository()
 try:
     repository.initialize()
-except ChatStorageError as exc:
+    auth_repository.initialize()
+except (ChatStorageError, AuthError) as exc:
     logger.exception("Penyimpanan gagal disiapkan: %s", exc)
     st.error("Server gagal menyiapkan penyimpanan. Periksa izin folder aplikasi.")
     st.stop()
 
-if "username" not in st.session_state:
-    st.session_state.username = ""
+if "auth_user" not in st.session_state:
+    st.session_state.auth_user = None
+if "pending_email" not in st.session_state:
+    st.session_state.pending_email = ""
 if "upload_key" not in st.session_state:
     st.session_state.upload_key = 0
-
-with st.sidebar:
-    st.header("Identitas pengguna")
-    with st.form("username_form"):
-        candidate_name = st.text_input(
-            "Nama pengguna",
-            value=st.session_state.username,
-            max_chars=30,
-            placeholder="Contoh: Ata",
-        )
-        save_name = st.form_submit_button("Masuk ke ruang chat", use_container_width=True)
-
-    if save_name:
-        username = clean_username(candidate_name)
-        if len(username) < 2:
-            st.error("Nama minimal 2 karakter.")
-        else:
-            st.session_state.username = username
-            logger.info("Client bergabung | pengguna=%s", username)
-            st.rerun()
-
-    st.divider()
-    st.caption("Pesan diperbarui otomatis setiap 2 detik.")
-    st.caption("Batas file: 10 MB. Jangan kirim data pribadi melalui URL publik.")
 
 st.title("💬 RuangKirim")
 st.markdown(
@@ -168,10 +149,99 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-username = st.session_state.username
-if not username:
-    st.info("Masukkan nama pengguna melalui panel sebelah kiri untuk mulai.")
+def gmail_credentials() -> tuple[str, str]:
+    """Ambil rahasia Gmail tanpa menaruhnya di source code."""
+
+    try:
+        gmail = st.secrets["gmail"]
+        return str(gmail["sender_email"]), str(gmail["app_password"])
+    except (FileNotFoundError, KeyError, TypeError):
+        return "", ""
+
+
+if not st.session_state.auth_user:
+    st.info("Silakan login. Pengguna baru harus mendaftar dan memverifikasi email.")
+    login_tab, register_tab, otp_tab = st.tabs(["Login", "Register", "Verifikasi OTP"])
+
+    with login_tab:
+        with st.form("login_form"):
+            login_identifier = st.text_input("Username atau email")
+            login_password = st.text_input("Password", type="password")
+            login_submit = st.form_submit_button("Login", use_container_width=True)
+        if login_submit:
+            try:
+                user = auth_repository.authenticate(login_identifier, login_password)
+                st.session_state.auth_user = user
+                logger.info("Login berhasil | pengguna=%s", user["username"])
+                st.rerun()
+            except AuthError as exc:
+                st.error(str(exc))
+
+    with register_tab:
+        with st.form("register_form"):
+            register_username = st.text_input("Username", max_chars=30)
+            register_email = st.text_input("Email")
+            register_password = st.text_input("Password", type="password")
+            register_confirm = st.text_input("Ulangi password", type="password")
+            register_submit = st.form_submit_button("Daftar & kirim OTP", use_container_width=True)
+        if register_submit:
+            if register_password != register_confirm:
+                st.error("Konfirmasi password tidak sama.")
+            else:
+                sender_email, app_password = gmail_credentials()
+                if not sender_email or not app_password:
+                    st.error("Konfigurasi Gmail server belum diisi di .streamlit/secrets.toml.")
+                else:
+                    try:
+                        otp = auth_repository.begin_registration(
+                            register_username, register_email, register_password
+                        )
+                        send_otp_email(sender_email, app_password, register_email, otp)
+                        st.session_state.pending_email = register_email.strip().lower()
+                        st.success("OTP sudah dikirim. Buka tab Verifikasi OTP.")
+                    except AuthError as exc:
+                        logger.warning("Registrasi/OTP gagal: %s", exc)
+                        st.error(str(exc))
+
+    with otp_tab:
+        with st.form("otp_form"):
+            otp_email = st.text_input("Email pendaftaran", value=st.session_state.pending_email)
+            otp_code = st.text_input("Kode OTP 6 digit", max_chars=6)
+            otp_submit = st.form_submit_button("Verifikasi email", use_container_width=True)
+        if otp_submit:
+            try:
+                verified_username = auth_repository.verify_otp(otp_email, otp_code)
+                st.success(f"Email terverifikasi. Silakan login sebagai {verified_username}.")
+            except AuthError as exc:
+                st.error(str(exc))
+
+        if st.button("Kirim ulang OTP", use_container_width=True):
+            sender_email, app_password = gmail_credentials()
+            if not sender_email or not app_password:
+                st.error("Konfigurasi Gmail server belum diisi.")
+            else:
+                try:
+                    otp = auth_repository.resend_otp(otp_email)
+                    send_otp_email(sender_email, app_password, otp_email, otp)
+                    st.success("OTP baru sudah dikirim.")
+                except AuthError as exc:
+                    st.error(str(exc))
+
     st.stop()
+
+username = st.session_state.auth_user["username"]
+
+with st.sidebar:
+    st.header("Akun")
+    st.write(f"**{username}**")
+    st.caption(st.session_state.auth_user["email"])
+    if st.button("Logout", use_container_width=True):
+        st.session_state.auth_user = None
+        st.rerun()
+
+    st.divider()
+    st.caption("Pesan diperbarui otomatis setiap 2 detik.")
+    st.caption("Batas file: 10 MB. Jangan kirim data pribadi melalui URL publik.")
 
 st.success(f"Terhubung sebagai **{username}**", icon="✅")
 

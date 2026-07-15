@@ -1,5 +1,7 @@
 .venv/
 .runtime-tmp/
+.streamlit/secrets.toml
+.env
 __pycache__/
 *.py[cod]
 .pytest_cache/

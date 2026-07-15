@@ -4,6 +4,10 @@ RuangKirim adalah aplikasi pemrograman jaringan sederhana untuk chat dan transfe
 
 ## Fitur
 
+- Registrasi username, email, dan password.
+- Verifikasi akun menggunakan OTP 6 digit melalui Gmail.
+- Login sebelum pengguna dapat membuka ruang chat.
+- Password dan OTP disimpan sebagai hash, bukan teks asli.
 - Dua atau lebih pengguna dapat berkirim pesan melalui browser berbeda.
 - Riwayat pesan bersama diperbarui otomatis setiap 2 detik.
 - Upload dan download file dengan batas 10 MB.
@@ -44,6 +48,21 @@ Jika perintah `py` tidak tersedia, ganti dengan `python`.
 
 Buka alamat lokal yang tampil, biasanya `http://localhost:8501`.
 
+## Menyiapkan Gmail untuk OTP
+
+Jangan menaruh password Gmail atau App Password di source code. Salin file
+`.streamlit/secrets.toml.example` menjadi `.streamlit/secrets.toml`, kemudian isi:
+
+```toml
+[gmail]
+sender_email = "email-pengirim@gmail.com"
+app_password = "app-password-google-yang-baru"
+```
+
+File `secrets.toml` sudah dimasukkan ke `.gitignore`, sehingga tidak ikut terunggah
+ke GitHub. App Password yang pernah dibagikan atau masuk screenshot harus dicabut
+dan diganti sebelum digunakan.
+
 ## Membuka akses internet dengan Cloudflare Tunnel
 
 Pastikan `cloudflared` sudah terpasang. Biarkan Streamlit tetap berjalan, lalu klik dua kali `mulai-tunnel.bat`. Alternatifnya, buka jendela PowerShell kedua dan jalankan:
@@ -65,8 +84,8 @@ Dari folder proyek:
 ## Pengujian tugas
 
 1. Jalankan Streamlit dan Cloudflare Tunnel.
-2. Buka URL publik di perangkat A, masuk dengan nama `Pengguna A`.
-3. Buka URL yang sama di perangkat B, masuk dengan nama `Pengguna B`.
+2. Daftarkan akun, masukkan OTP dari email, lalu login di perangkat A.
+3. Buka URL yang sama di perangkat B dan login memakai akun kedua.
 4. Kirim pesan A ke B, lalu kirim balasan dari B.
 5. Unggah file dari A dan unduh file tersebut dari B.
 6. Unggah gambar atau video kecil untuk menunjukkan preview media.
